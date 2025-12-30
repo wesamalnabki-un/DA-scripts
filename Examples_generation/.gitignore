@@ -2,3 +2,4 @@ venv
 gcp-credentials
 Annotation
 .env
+__pycache__
