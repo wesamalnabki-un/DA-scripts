@@ -76,8 +76,9 @@ def process_assignments(assignment_csv_path, df_clean_path, output_dir_base):
             # Construct key matching the assignment format (normalize whitespace)
             key = f"{row['longitude']}_{row['latitude']}".strip()
             lookup[key] = {
-                'pre': row['pre_image_path'],
-                'post': row['post_image_path']
+                'pre': row.get('pre_image_path'),
+                'post': row.get('post_image_path'),
+                'source': row.get('image_source_path')
             }
     print(f"Indexed {len(lookup)} coordinate entries.")
 
@@ -94,23 +95,43 @@ def process_assignments(assignment_csv_path, df_clean_path, output_dir_base):
             
             if coord_id in lookup:
                 images = lookup[coord_id]
+                print(f" -> [{total_count}] Processing {coord_id}...")
                 
-                # Setup local paths
-                pre_local = target_dir / images['pre'].split("/")[-1]
-                post_local = target_dir / images['post'].split("/")[-1]
+                # List of images to download: (label, gcs_path, target_subfolder)
+                to_download = [
+                    ('pre', images['pre'], 'pre'),
+                    ('post', images['post'], 'post'),
+                    ('source', images['source'], 'merged')
+                ]
                 
-                print(f" -> [{total_count}] Downloading for {coord_id}...")
+                all_images_ok = True
+                for label, gcs_path, subfolder in to_download:
+                    if not gcs_path:
+                        continue
+                        
+                    # Prepare sub-directory
+                    sub_dir = target_dir / subfolder
+                    os.makedirs(sub_dir, exist_ok=True)
+
+                    # Setup local path
+                    file_name = gcs_path.split("/")[-1]
+                    local_path = sub_dir / file_name
+                    
+                    # Check if already exists
+                    if local_path.exists():
+                        # print(f"    - {label} image already exists in {subfolder}: {file_name}. Skipping.")
+                        continue
+                        
+                    if client:
+                        print(f"    - Downloading {label} to {subfolder}/...")
+                        success = download_file_gcs(client, gcs_path, local_path)
+                        if not success:
+                            all_images_ok = False
+                    else:
+                        # Simulation mode fallback if no client
+                        print(f"    (Sim) Copy {gcs_path} -> {local_path}")
                 
-                if client:
-                    # Download both images
-                    s1 = download_file_gcs(client, images['pre'], pre_local)
-                    s2 = download_file_gcs(client, images['post'], post_local)
-                    if s1 and s2:
-                        success_count += 1
-                else:
-                    # Simulation mode fallback if no client
-                    print(f"    (Sim) Copy {images['pre']} -> {pre_local}")
-                    print(f"    (Sim) Copy {images['post']} -> {post_local}")
+                if all_images_ok:
                     success_count += 1
             else:
                 print(f" -> [{total_count}] Warning: {coord_id} not found in master list.")
@@ -122,7 +143,7 @@ if __name__ == "__main__":
     # Define absolute paths based on user structure
     BASE_PATH = Path(".")
     DF_CLEAN = BASE_PATH / "Annotation" / "dataset" / "df_clean.csv"
-    ASSIGNMENT = BASE_PATH / "Annotation" / "Test" / "annotator_E_assignments.csv"
+    ASSIGNMENT = BASE_PATH / "Annotation" / "Train" / "train_reannotator_E_assignments_v3.csv"
     OUTPUT = BASE_PATH / "Annotation"
 
     if ASSIGNMENT.exists() and DF_CLEAN.exists():
